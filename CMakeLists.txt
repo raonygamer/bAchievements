@@ -9,6 +9,7 @@ if(NOT TARGET bFoundry::SDK)
 endif()
 
 add_library(AchievementProgress STATIC
+    src/progress/Archive.cpp
     src/progress/Ledger.cpp)
 target_include_directories(AchievementProgress PUBLIC include)
 target_compile_features(AchievementProgress PUBLIC cxx_std_23)
@@ -22,4 +23,5 @@ brunner_test_option(ACHIEVEMENTS_BUILD_TESTS "Build bAchievements tests")
 if(ACHIEVEMENTS_BUILD_TESTS)
     enable_testing()
     brunner_add_test(achievements-ledger tests/LedgerTest.cpp LIBRARIES AchievementProgress)
+    brunner_add_test(achievements-archive tests/ArchiveTest.cpp LIBRARIES AchievementProgress)
 endif()
