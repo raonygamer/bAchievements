@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "api_version": @MOD_API_VERSION@,
+  "id": "@MOD_ID@",
+  "namespace": "achievements",
+  "uuid": "@MOD_UUID@",
+  "name": "@MOD_NAME@",
+  "version": "@MOD_VERSION@",
+  "author": "@MOD_AUTHOR@",
+  "description": "@MOD_DESCRIPTION@",
+  "executables": @MOD_EXECUTABLES@,
+  "dependencies": [
+    { "id": "bfoundry", "version": "^1.4.38" }
+  ],
+  "declared_dependencies": [],
+  "default_enabled": true,
+  "reloadable": false
+}
