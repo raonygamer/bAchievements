@@ -34,7 +34,7 @@ namespace achievements
         }),
             events.Subscribe<TitleMenuBuilding>([this](TitleMenuBuilding& menu)
         {
-            SelectProfile();
+            SelectProfile(menu.Set == TitleMenuSet::NewProfile);
             AddButton(menu.Buttons, menu.Focus, false);
         }, 100),
             events.Subscribe<PauseMenuBuilding>([this](PauseMenuBuilding& menu)
@@ -81,20 +81,29 @@ namespace achievements
         archive.reset();
     }
 
-    void Session::SelectProfile()
+    void Session::SelectProfile(bool newOperator)
     {
-        const auto owner = progress::Profile::Read(black::ProfileManager::Get());
-        if (archive && (!owner || !archive->Matches(*owner)))
-            Reset();
+        const auto* manager = black::ProfileManager::Get();
+        const auto owner = progress::Profile::Read(manager);
         if (!owner)
+        {
+            if (archive && (archive->GetSlot() >= 0 || !manager || manager->CurrentSlot != -1))
+                Reset();
+            if (newOperator && !archive && manager && manager->CurrentSlot == -1)
+            {
+                archive.emplace(directory);
+                foundry::Logger::Info("ledger: new operator, awaiting first save");
+            }
             return;
+        }
+        if (archive && !archive->Matches(*owner) && !archive->ConfirmFirstSave(*owner))
+            Reset();
         const bool continuing = archive.has_value();
         if (!continuing)
-        {
             archive.emplace(directory, *owner);
-            foundry::Logger::Info("ledger: loaded slot={} earned={}", owner->Slot, GetEarned(GetCatalogue()));
-        }
         ObserveCampaign(continuing);
+        if (!continuing)
+            foundry::Logger::Info("ledger: loaded slot={} earned={}", owner->Slot, GetEarned(GetCatalogue()));
     }
 
     void Session::ObserveCampaign(bool announce)
@@ -133,12 +142,19 @@ namespace achievements
         if (!archive)
             return;
         const auto* manager = black::ProfileManager::Get();
-        if (!manager || manager->CurrentSlot != archive->GetSlot())
+        if (!manager)
         {
             Reset();
             return;
         }
         archive->Settle(manager->State);
+        if (manager->CurrentSlot != archive->GetSlot())
+        {
+            const auto owner = progress::Profile::Read(manager);
+            if (!owner || !archive->ConfirmFirstSave(*owner))
+                Reset();
+            return;
+        }
 
         const auto* game = black::Game::Get();
         if (!game || !game->IsInMission() || game->Next || game->Paused)
@@ -166,8 +182,9 @@ namespace achievements
             auto* const shown = foundry::GetRuntime().GetPages().Shown();
             if (!shown || !front.GetRequested().empty())
                 return false;
-            const auto status = !archive ? ui::Storage::NoProfile : archive->CanSave() ? ui::Storage::Ready
-                                                                                       : ui::Storage::Unavailable;
+            auto status = ui::Storage::NoProfile;
+            if (archive && archive->GetSlot() >= 0)
+                status = archive->CanSave() ? ui::Storage::Ready : ui::Storage::Unavailable;
             if (!shown->Follow(std::make_unique<ui::AchievementScene>(GetCatalogue(), status, front.GetPage(), paused)))
                 return false;
             returnToPause = paused;

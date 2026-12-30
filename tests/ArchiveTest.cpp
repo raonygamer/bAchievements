@@ -41,6 +41,48 @@ namespace
         }
     };
 
+    /// A fresh campaign has no disk slot until the first successful save.
+    /// @param earned Combat progress from the first mission.
+    void FirstSave(const Ledger& earned)
+    {
+        Directory directory;
+        ProfileManager manager = {};
+        manager.SaveName[0] = 'A';
+        manager.SelectedSlot = 1;
+        manager.Slots[1][0] = std::byte{ 8 };
+        manager.CurrentSlot = 1;
+        const auto owner = *Profile::Read(&manager);
+        manager.CurrentSlot = -1;
+        const auto* slots = manager.Slots.front().data();
+        {
+            Archive archive(directory.Path);
+            archive.Save(earned, true);
+            Check(!archive.CanSave() && archive.GetSlot() == -1 && archive.GetLedger() == earned, "first mission kept in memory");
+            archive.Signing(manager, manager.Slots[1].data());
+            Check(!archive.ConfirmFirstSave(owner), "other signed files cannot create a binding");
+            archive.Signing(manager, slots);
+            archive.Settle(ProfileManager::Work::Failed);
+            Check(!archive.ConfirmFirstSave(owner), "failed first save cannot bind");
+            manager.SelectedSlot = ProfileManager::SlotCount;
+            archive.Signing(manager, slots);
+            Check(!archive.ConfirmFirstSave(owner), "invalid destination rejected");
+            manager.SelectedSlot = 1;
+            archive.Signing(manager, slots);
+            archive.Settle(ProfileManager::Work::Done);
+            auto other = owner;
+            other.Slot = 0;
+            Check(!archive.ConfirmFirstSave(other), "another slot cannot receive the first mission");
+            other = owner;
+            ++other.Revision;
+            Check(!archive.ConfirmFirstSave(other), "another image cannot receive the first mission");
+            Check(!std::filesystem::exists(directory.Path), "no files before the selected slot is installed");
+            manager.CurrentSlot = 1;
+            Check(archive.ConfirmFirstSave(*Profile::Read(&manager)) && archive.CanSave(), "exact completed write binds");
+            Check(archive.GetSlot() == 1 && !archive.ConfirmFirstSave(owner), "first write binds just once");
+        }
+        Check(Archive(directory.Path, owner).GetLedger() == earned, "first mission survives the initial save and restart");
+    }
+
     /// @param directory Temporary directory.
     /// @param manager Synthetic save with two populated slots.
     /// @param owner First slot as originally loaded.
@@ -111,6 +153,27 @@ namespace
         manager.Slots[0][0] = std::byte{ 42 };
         Check(Archive(directory.Path, *Profile::Read(&manager)).GetLedger() == Ledger{}, "slot reuse resets progress even with the same display name");
         Check(GetEarned(Archive(directory.Path, final).GetLedger().GetCatalogue()) == 2, "checking another operator has no side effects");
+    }
+
+    /// Recovers the most recent award even when the disk was unavailable at unlock time.
+    /// @param owner Loaded operator.
+    /// @param earned Evidence to persist after recovery.
+    void Retry(Profile owner, const Ledger& earned)
+    {
+        Directory directory;
+        const auto folder = directory.Path / "records";
+        const auto backup = directory.Path / "offline";
+        {
+            Archive archive(folder, owner);
+            std::filesystem::rename(folder, backup);
+            archive.Save(earned, true);
+            const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (archive.CanSave() && std::chrono::steady_clock::now() < limit)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            Check(!archive.CanSave() && archive.GetLedger() == earned, "failed write retains in-memory award");
+            std::filesystem::rename(backup, folder);
+        }
+        Check(Archive(folder, owner).GetLedger() == earned, "shutdown retries a failed write without another score change");
     }
 
     /// @param owner Profile whose ledger is damaged.
@@ -184,8 +247,10 @@ static int Run()
     black::MissionStatistics score = {};
     score.OrdinaryKills = 1;
     earned.Observe(score);
+    FirstSave(earned);
     Saves(directory, manager, *owner, earned);
     Damage(*owner, earned);
+    Retry(*owner, earned);
     return Failures ? 1 : 0;
 }
 

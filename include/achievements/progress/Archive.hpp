@@ -50,6 +50,10 @@ namespace achievements::progress
     class Archive
     {
     public:
+        /// Tracks a new operator in memory until BLACK offers its first save after a mission.
+        /// @param directory Mod-owned folder under this launch's hard disk.
+        explicit Archive(const std::filesystem::path& directory);
+
         /// @param directory Mod-owned folder under this launch's hard disk.
         /// @param profile Operator selected by BLACK.
         Archive(const std::filesystem::path& directory, Profile profile);
@@ -69,7 +73,14 @@ namespace achievements::progress
             return current.Matches(profile);
         }
 
-        /// @return Current operator's slot index.
+        /// Binds a new operator only when BLACK selects the exact image it just wrote.
+        /// @param profile Newly installed profile from Profile::Read.
+        /// @return False for a different or failed write, or an already bound archive.
+        /// @note BLACK stages SelectedSlot at USA 0x204651. It becomes CurrentSlot at 0x204700 only
+        ///       after the native save has completed successfully.
+        bool ConfirmFirstSave(const Profile& profile);
+
+        /// @return Current operator's slot index or -1 before the initial save.
         std::int32_t GetSlot() const noexcept
         {
             return current.Owner.Slot;
@@ -104,6 +115,10 @@ namespace achievements::progress
         void Settle(black::ProfileManager::Work result);
 
     private:
+        /// Opens the selected file and starts its writer once BLACK has confirmed ownership.
+        /// @param profile Operator selected by BLACK.
+        void Open(Profile profile);
+
         /// Restores only a validated file belonging to this revision.
         /// Preserves damaged data alongside its replacement.
         /// @param recovered Set when BLACK's loaded image resolves a previously interrupted save.
@@ -114,7 +129,8 @@ namespace achievements::progress
         /// @param immediate Skip the coalescing interval even if an ordinary write is already pending.
         void Enqueue(bool immediate);
 
-        /// Runs until shutdown and the last queued write have both completed.
+        /// Retries a failed snapshot after a delay unless superseded. Shutdown makes a final attempt
+        /// immediately and never loops on a persistent error.
         void Run();
 
         /// Writes a sibling temporary file and replaces the previous file only after a successful close.
@@ -122,9 +138,10 @@ namespace achievements::progress
         /// @return True after replacement, false with the previous file intact.
         bool Write(const Record& snapshot) const;
 
-        std::filesystem::path file;                          ///< Private file path derived only from numbers.
+        std::filesystem::path file;                          ///< Private folder until selection, then its file path.
         Record current;                                      ///< Owner and progress on the title thread.
-        bool writable = false;                               ///< False for inaccessible storage or a newer format.
+        std::optional<Profile> firstSave;                    ///< Image offered for the first save, never written before confirmation.
+        bool writable = false;                               ///< False before selection or if the file is unavailable.
         std::atomic<bool> failed = false;                    ///< Whether the last write failed.
         std::mutex mutex;                                    ///< Protects only the handoff to the writer.
         std::condition_variable changed;                     ///< Wakes on a new snapshot, priority change or shutdown.

@@ -4,7 +4,7 @@ Twenty achievements for [BLACK on bRunner](https://github.com/raonygamer/bRunner
 
 ## Play
 
-Put the `.bmod` for your platform in the runner's `mods` folder and enable **bAchievements**. Load an operator and open **Achievements** from the main menu or pause menu. Move through the list to see each requirement. A filled star marks an earned award. **Operator Profile** also shows the total.
+Put the `.bmod` for your platform in the runner's `mods` folder and enable **bAchievements**. Choose an operator and open **Achievements** from the main menu or pause menu. Move through the list to see each requirement. A filled star marks an earned award. **Operator Profile** also shows the total.
 
 The mod uses BLACK's menu fonts, navigation and animation setting. Unlocks appear one at a time without interrupting play. English, French, German, Italian and Spanish are included.
 
@@ -21,7 +21,7 @@ The mod uses BLACK's menu fonts, navigation and animation setting. Unlocks appea
 | Clean Sweep | Complete blackmail, intel, recon and armament objectives in the same mission. |
 | Dossier Closed | Earn the other 19 awards on this operator. |
 
-Existing campaign results are credited silently when the profile loads. Combat and secondary objectives use BLACK's live local score. A checkpoint reload or a replay can improve a personal best. Repeating the same count never adds it twice. BLACK records a streak only once it reaches four.
+On a fresh campaign, BLACK offers to save your operator after the first mission. Until then, awards stay in memory. Save the operator to keep them. Existing campaign results are credited silently when the profile loads. Combat and secondary objectives use BLACK's live local score. A checkpoint reload or a replay can improve a personal best. Repeating the same count never adds it twice. BLACK records a streak only once it reaches four.
 
 ## Saves
 
@@ -29,7 +29,7 @@ Progress lives in `bachievements/` under the selected hard disk, normally `stora
 
 The mod never writes to BLACK's save files. A ledger contains counters, mission masks and fingerprints of the save container and slot image. It contains no player name or game save data. The mod follows saves and renames it observes. Reusing a slot or replacing its contents outside the mod starts a separate record. If you save while the mod is disabled, the changed image may look like a replacement on the next load. Campaign results can still be recovered from that profile.
 
-A damaged ledger moves to a `.damaged` backup before new progress is stored. Inaccessible files and newer formats stay untouched. A warning on the achievements page indicates when storage is unavailable.
+A damaged ledger moves to a `.damaged` backup before new progress is stored. Inaccessible files and newer formats stay untouched. A warning on the achievements page indicates when storage is unavailable. If a write fails during play, the mod retains the latest progress in memory and retries after 15 seconds or when you leave the profile.
 
 ## Build
 

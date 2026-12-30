@@ -80,21 +80,29 @@ namespace achievements::progress
                 return std::nullopt;
             return record;
         }
+
+        /// @param manager Active profile manager.
+        /// @param slot Selected write destination or slot already in play.
+        /// @return The exact revision of a populated slot, or nothing for invalid data.
+        std::optional<Profile> Identify(const black::ProfileManager& manager, std::int32_t slot) noexcept
+        {
+            if (slot < 0 || static_cast<std::size_t>(slot) >= manager.Slots.size())
+                return std::nullopt;
+            const auto& name = manager.SaveName;
+            const auto end = std::ranges::find(name, '\0');
+            const auto& image = manager.Slots[slot];
+            if (end == name.begin() || end == name.end() || std::ranges::all_of(image, [](auto byte)
+            {
+                return byte == std::byte{};
+            }))
+                return std::nullopt;
+            return Profile{ Fingerprint(std::as_bytes(std::span(name.begin(), end))), slot, Fingerprint(image) };
+        }
     }
 
     std::optional<Profile> Profile::Read(const black::ProfileManager* manager) noexcept
     {
-        if (!manager || manager->CurrentSlot < 0 || static_cast<std::size_t>(manager->CurrentSlot) >= manager->Slots.size())
-            return std::nullopt;
-        const auto& name = manager->SaveName;
-        const auto end = std::ranges::find(name, '\0');
-        const auto& image = manager->Slots[manager->CurrentSlot];
-        if (end == name.begin() || end == name.end() || std::ranges::all_of(image, [](auto byte)
-        {
-            return byte == std::byte{};
-        }))
-            return std::nullopt;
-        return Profile{ Fingerprint(std::as_bytes(std::span(name.begin(), end))), manager->CurrentSlot, Fingerprint(image) };
+        return manager ? Identify(*manager, manager->CurrentSlot) : std::nullopt;
     }
 
     bool Profile::IsSameSlot(const Profile& other) const noexcept
@@ -107,10 +115,33 @@ namespace achievements::progress
         return Owner.IsSameSlot(loaded) && loaded.Revision != 0 && (loaded.Revision == Owner.Revision || loaded.Revision == Pending);
     }
 
-    Archive::Archive(const std::filesystem::path& directory, Profile profile) :
-        file(directory / std::format("{:016x}-{}.bin", profile.Group, profile.Slot)),
-        current{ profile, 0, {} }
+    Archive::Archive(const std::filesystem::path& directory) :
+        file(directory),
+        current{ { 0, -1, 0 }, 0, {} }
     {
+    }
+
+    Archive::Archive(const std::filesystem::path& directory, Profile profile) :
+        Archive(directory)
+    {
+        Open(profile);
+    }
+
+    bool Archive::ConfirmFirstSave(const Profile& profile)
+    {
+        if (!firstSave || !firstSave->IsSameSlot(profile) || firstSave->Revision != profile.Revision)
+            return false;
+        Open(profile);
+        firstSave.reset();
+        Logger::Info("ledger: bound new operator slot={} earned={}", profile.Slot, GetEarned(current.Results.GetCatalogue()));
+        return true;
+    }
+
+    void Archive::Open(Profile profile)
+    {
+        current.Owner = profile;
+        const auto directory = file;
+        file /= std::format("{:016x}-{}.bin", profile.Group, profile.Slot);
         std::error_code error;
         if (std::filesystem::create_directories(directory, error))
             std::filesystem::permissions(directory, std::filesystem::perms::owner_all, error);
@@ -124,7 +155,7 @@ namespace achievements::progress
         {
             writer = std::thread(&Archive::Run, this);
             writable = true;
-            if (recovered)
+            if (recovered || firstSave)
                 Enqueue(true);
         }
         catch (const std::system_error& failure)
@@ -166,7 +197,7 @@ namespace achievements::progress
             return false;
         if (const auto record = exact ? Decode(bytes) : std::nullopt)
         {
-            if (record->Matches(current.Owner))
+            if (!firstSave && record->Matches(current.Owner))
             {
                 current.Results = record->Results;
                 recovered = record->Pending != 0;
@@ -194,6 +225,11 @@ namespace achievements::progress
     {
         if (image != manager.Slots.front().data() || manager.CurrentSlot != current.Owner.Slot)
             return;
+        if (current.Owner.Slot == -1)
+        {
+            firstSave = Identify(manager, manager.SelectedSlot);
+            return;
+        }
         const auto next = Profile::Read(&manager);
         if (!next || !next->IsSameSlot(current.Owner) || current.Matches(*next))
             return;
@@ -204,6 +240,8 @@ namespace achievements::progress
     void Archive::Settle(black::ProfileManager::Work result)
     {
         using Work = black::ProfileManager::Work;
+        if (result == Work::Failed)
+            firstSave.reset();
         if (!current.Pending || (result != Work::Done && result != Work::Failed))
             return;
         if (result == Work::Done)
@@ -218,10 +256,9 @@ namespace achievements::progress
             return;
         {
             const std::lock_guard lock(mutex);
-            if (immediate)
-                deadline = Clock::now();
-            else if (!queued)
-                deadline = Clock::now() + std::chrono::seconds(1);
+            const auto next = Clock::now() + std::chrono::seconds(immediate ? 0 : 1);
+            if (!queued || next < deadline)
+                deadline = next;
             queued = current;
         }
         changed.notify_one();
@@ -244,20 +281,28 @@ namespace achievements::progress
                 changed.wait_until(lock, until);
             }
             const Record snapshot = *queued;
+            const bool final = stopping;
             queued.reset();
             lock.unlock();
+            bool saved = false;
             try
             {
-                if (Write(snapshot))
-                    failed = false;
-                else if (!failed.exchange(true))
-                    Logger::Warn("ledger: write failed, slot={}", snapshot.Owner.Slot);
+                saved = Write(snapshot);
             }
             catch (const std::exception&)
             {
-                failed = true;
+                // A host path conversion may throw even when file operations use error codes.
             }
+            const bool failedPreviously = failed.exchange(!saved);
+            if (!saved && !failedPreviously)
+                Logger::Warn("ledger: write failed, slot={}", snapshot.Owner.Slot);
             lock.lock();
+            if (!saved && !queued && !final)
+            {
+                // A later improvement replaces this copy. Shutdown drains it once without waiting.
+                queued = snapshot;
+                deadline = Clock::now() + std::chrono::seconds(15);
+            }
         }
     }
 
@@ -269,14 +314,14 @@ namespace achievements::progress
         std::ofstream output(temporary, std::ios::binary);
         if (!output)
             return false;
-        output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-        output.close();
         std::error_code error;
-        if (output)
+        std::filesystem::permissions(temporary, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, error);
+        if (!error)
+            output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        output.close();
+        if (output && !error)
         {
-            std::filesystem::permissions(temporary, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, error);
-            if (!error)
-                std::filesystem::rename(temporary, file, error);
+            std::filesystem::rename(temporary, file, error);
             if (!error)
                 return true;
         }

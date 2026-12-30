@@ -44,7 +44,8 @@ namespace achievements
 
     private:
         /// Resolves the operator when entering a campaign menu and silently restores existing results.
-        void SelectProfile();
+        /// @param newOperator True at the initial Start Mission menu, before BLACK offers to save.
+        void SelectProfile(bool newOperator = false);
 
         /// Leaves an operator without carrying a notice or a high score into the next one.
         void Reset();
@@ -68,7 +69,7 @@ namespace achievements
 
         std::filesystem::path directory;                                      ///< Private folder on the selected virtual disk.
         std::unique_ptr<foundry::I18n::Source> texts;                         ///< Registered translations, detached at shutdown.
-        std::optional<progress::Archive> archive;                             ///< Present only while playing a saved profile.
+        std::optional<progress::Archive> archive;                             ///< Current operator, including an unsaved first mission.
         ui::NotificationQueue notifications;                                  ///< At most one visible unlock.
         std::optional<bool> returnToPause;                                    ///< Menu that launched the visible achievement page.
         std::array<foundry::events::EventBus::Subscription, 6> subscriptions; ///< Withdrawn before their captures.
