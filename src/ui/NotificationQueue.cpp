@@ -3,6 +3,7 @@
 #include <achievements/progress/Ledger.hpp>
 #include <achievements/ui/Insignia.hpp>
 #include <foundry/Runtime.hpp>
+#include <foundry/black/Game.hpp>
 #include <foundry/interface/MenuTiming.hpp>
 #include <foundry/ui/MenuFont.hpp>
 #include <foundry/ui/scene/CanvasScaler.hpp>
@@ -96,6 +97,17 @@ namespace achievements::ui
                 if (tree.GetTransform(panel).Visible)
                     tree.EditTransform(panel).Visible = false;
                 return;
+            }
+            // The HUD uses both upper corners. The front end and pause menu put the BLACK logo
+            // above their headings, so move into the left film area until play resumes.
+            const auto* game = black::Game::Get();
+            const bool menu = game && (game->IsInFrontEnd() || game->Paused);
+            const float alignment = menu ? 0.f : 0.5f;
+            if (tree.GetLayout(panel).Align.X != alignment)
+            {
+                auto& layout = tree.EditLayout(panel);
+                layout.Align.X = alignment;
+                layout.Margin.Left = menu ? layout.Margin.Top : 0.f;
             }
             const foundry::I18n& texts = foundry::GetRuntime().GetTexts();
             const auto heading = large ? large : small;
